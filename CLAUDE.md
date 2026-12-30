@@ -60,6 +60,19 @@ disasm` after a seed change (later stages do not see new seeds). Never commit
   camera override in `src/recomp_manual.c` open the view sideways. Menus and
   loading screens are deliberately 4:3 between bars: they place 3D models over
   2D art and come apart when widened.
+- The HUD goes to the edges of the wide picture (`src/recomp_manual.c`, "The HUD
+  at the edges of a wide picture"): the life bar, spray can, boost gauge and the
+  column under them right; trick names, scores and counters left. Dialogue,
+  subtitles and anything not listed there stay centred. Split screen is left
+  alone. `RECOMP_JSRF_HUD=centre` turns it off.
+- To find the code behind another piece of 2D: `RECOMP_JSRF_UI_SITES=1` with
+  `RECOMP_D3D8_2D_TAGS=1`, and `d3d8_replay --each-tag` on a frame capture. All
+  text is drawn in one go, so a string is placed where it is queued.
+- The column under the life bar (`sub_00102DB0`, `sub_00103AE0`, `sub_001040B0`)
+  and the counter `sub_00104AB0` were placed from their coordinates in the game's
+  data; no mission tried has shown them yet.
+- Frame dumps (`--dump`) cost about a frame each on this PC. Measure the frame
+  rate without them.
 - The game runs at 60. Above that is frame interpolation
   (`RECOMP_FRAME_INTERP=2`), which needs a display faster than 60 Hz to show.
 - Guest threads run one at a time (`recomp_title_threads(ONE_AT_A_TIME)`): the
