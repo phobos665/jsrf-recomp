@@ -92,8 +92,14 @@ disasm` after a seed change (later stages do not see new seeds). Never commit
 - Guest threads run one at a time (`recomp_title_threads(ONE_AT_A_TIME)`): the
   CRI sound library's lock froze missions without it.
 
+## Saves from a console
+
+`py -3 scripts/import_save.py <UDATA folder>`. The game checks an HMAC-SHA1 at the
+start of `JSRFDATA.SAV` under `XboxSignatureKey`, which the toolkit has as zeros, so
+a console's save leaves Load Game greyed out until it is signed again. The HDD key
+is not used. A console may keep the save under another title ID (`49470018` was seen
+beside `5345000a`): the file is the same kind. Checked with two real saves.
+
 ## Not checked
 
-A full playthrough, a VS match (needs a second pad), bosses, sound by ear, and a
-save copied from a real console. The toolkit's `XboxSignatureKey` is all zeros
-and this game imports it and `XboxHDKey`, so such a save may be refused.
+A full playthrough, a VS match (needs a second pad), bosses, and sound by ear.
