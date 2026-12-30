@@ -342,24 +342,316 @@ void sub_0014D110(void) { sub_0014D110_gen(); jsrf_between_frames(); }
  * object after it with that format were drawn as 2D: in mission 0250's opening
  * 17 were lost and one became a red shape over the picture.
  *
- * xboxrecomp src/d3d/d3d8_xbox.h; 0 is XBOX_D3D8_2D_AUTO, 1 STRETCH. */
-extern void xbox_D3D8SetTwoDPlacement(int placement, uint32_t tag);
+ * xboxrecomp src/hle/hle_d3d8_record.h: xbox_D3D8SetTwoDPlacement, recorded so
+ * that an interpolated frame and a frame capture draw with it too. The values
+ * are XBOX_D3D8_2D_* (src/d3d/d3d8_xbox.h). */
+enum { JSRF_2D_AUTO = 0, JSRF_2D_STRETCH, JSRF_2D_CENTRE, JSRF_2D_LEFT, JSRF_2D_RIGHT };
+extern void host_SetTwoDPlacement(int placement, uint32_t tag);
 extern void sub_00151330_gen(void);
 extern void sub_00151840_gen(void);
 void sub_00151330(void)
 {
-    xbox_D3D8SetTwoDPlacement(1, 0x00151330u);
+    host_SetTwoDPlacement(JSRF_2D_STRETCH, 0x00151330u);
     sub_00151330_gen();
     *jsrf_mem(0x00264C1Cu) = 0;
-    xbox_D3D8SetTwoDPlacement(0, 0);
+    host_SetTwoDPlacement(JSRF_2D_AUTO, 0);
 }
 void sub_00151840(void)
 {
-    xbox_D3D8SetTwoDPlacement(1, 0x00151840u);
+    host_SetTwoDPlacement(JSRF_2D_STRETCH, 0x00151840u);
     sub_00151840_gen();
     *jsrf_mem(0x00264C1Cu) = 0;
-    xbox_D3D8SetTwoDPlacement(0, 0);
+    host_SetTwoDPlacement(JSRF_2D_AUTO, 0);
 }
+
+/* ── The HUD at the edges of a wide picture ────────────────── */
+
+/*
+ * In widescreen the renderer keeps 2D at 4:3 in the middle, so the HUD sat a
+ * sixth of the way in from the sides. Its panels are put back at the edges:
+ *
+ *   sub_001060B0  the life bar and spray can   right
+ *   sub_0010D480  the boost gauge              right
+ *   sub_0010DC60  the number of spray cans     right
+ *   sub_000FFFD0  a trick's score              left (it slides in from there)
+ *   sub_001045D0  a trick's name               left
+ *   sub_00101F20, sub_00104AB0  counters under it, such as "0004 TRICKS"   left
+ *   sub_00102DB0, sub_00103AE0, sub_001040B0  the column under the life bar,
+ *                 in line with its right end   right
+ *
+ * Each is one class's draw method, so everything it draws belongs to the panel.
+ * Dialogue, subtitles and anything not listed stay in the middle. Two players
+ * have a panel in each half of the screen, laid out by the table at 0x002204B8;
+ * those are left as they were, and so are the menus, which are shown at 4:3.
+ *
+ * All text is queued as strings (sub_0003D5D0) and drawn later in one go
+ * (sub_0003C310), a trick's name in the same draw as the dialogue, so the draw
+ * cannot be given a place. Instead a panel's string is queued JSRF_FAR to the
+ * side for each place, and the letters are put where they go one by one as they
+ * are added to the draw (sub_0015A880), which then spans the picture.
+ *
+ * RECOMP_JSRF_HUD=centre keeps the whole HUD in the middle. */
+#define JSRF_FAR 4096.0f
+
+static int jsrf_ui_sites(void);
+static void jsrf_ui_string(void);
+static int g_jsrf_place;                      /* the panel being drawn: JSRF_2D_* */
+static int g_jsrf_text;                       /* the queued text is being drawn */
+
+/* The game's variable 0xC: how many players the HUD is laid out for. */
+static uint32_t jsrf_players(void)
+{
+    uint32_t table = *jsrf_mem(0x0022FCE0u);
+    return table ? *jsrf_mem(table + 0x7868u + 0xCu * 4u) : 0;
+}
+
+static int jsrf_hud_wide(void)
+{
+    static int centre = -1;
+
+    if (centre < 0) {
+        const char *v = getenv("RECOMP_JSRF_HUD");
+        centre = v && !strncmp(v, "cent", 4);
+    }
+    return !centre && jsrf_wider() != 1.0f && !g_jsrf_menu;
+}
+
+static void jsrf_panel(int place, void (*draw)(void))
+{
+    static uint32_t said = 0xFFFFFFFFu;
+    uint32_t players = jsrf_players();
+
+    if (players != said) {
+        said = players;
+        fprintf(stderr, "[JSRF] HUD laid out for %u\n", (unsigned)players);
+    }
+    if (!jsrf_hud_wide() || players > 1u) {
+        draw();
+        return;
+    }
+    g_jsrf_place = place;
+    host_SetTwoDPlacement(place, 0);
+    draw();
+    g_jsrf_place = JSRF_2D_AUTO;
+    host_SetTwoDPlacement(JSRF_2D_AUTO, 0);
+}
+
+extern void sub_001060B0_gen(void);
+extern void sub_0010D480_gen(void);
+extern void sub_0010DC60_gen(void);
+extern void sub_000FFFD0_gen(void);
+extern void sub_001045D0_gen(void);
+extern void sub_00101F20_gen(void);
+extern void sub_00104AB0_gen(void);
+extern void sub_00102DB0_gen(void);
+extern void sub_00103AE0_gen(void);
+extern void sub_001040B0_gen(void);
+void sub_001060B0(void) { jsrf_panel(JSRF_2D_RIGHT, sub_001060B0_gen); }
+void sub_0010D480(void) { jsrf_panel(JSRF_2D_RIGHT, sub_0010D480_gen); }
+void sub_0010DC60(void)
+{
+    /* The can beside the number is a model with a lens of its own, placed by
+     * the position at +0xF4. It is moved as far as the 2D is, which at its depth
+     * is this much: 0x00264EF0 is the lens, in pixels of a 4:3 screen for a
+     * slope of 1, and negative here. */
+    uint32_t at = g_ecx + 0xF4u;
+    float x = jsrf_memf(at), lens = fabsf(jsrf_memf(0x00264EF0u));
+    int move = jsrf_hud_wide() && jsrf_players() <= 1u && lens > 0.0f;
+
+    if (move)
+        jsrf_set_memf(at, x + 320.0f * (jsrf_wider() - 1.0f) * jsrf_memf(at + 8u) / lens);
+    jsrf_panel(JSRF_2D_RIGHT, sub_0010DC60_gen);
+    if (move)
+        jsrf_set_memf(at, x);
+}
+void sub_000FFFD0(void) { jsrf_panel(JSRF_2D_LEFT, sub_000FFFD0_gen); }
+void sub_001045D0(void) { jsrf_panel(JSRF_2D_LEFT, sub_001045D0_gen); }
+void sub_00101F20(void) { jsrf_panel(JSRF_2D_LEFT, sub_00101F20_gen); }
+void sub_00104AB0(void) { jsrf_panel(JSRF_2D_LEFT, sub_00104AB0_gen); }
+void sub_00102DB0(void) { jsrf_panel(JSRF_2D_RIGHT, sub_00102DB0_gen); }
+void sub_00103AE0(void) { jsrf_panel(JSRF_2D_RIGHT, sub_00103AE0_gen); }
+void sub_001040B0(void) { jsrf_panel(JSRF_2D_RIGHT, sub_001040B0_gen); }
+
+/* sub_0003D5D0(x, y, size, colour, scale x, scale y, string): queues a string. */
+extern void sub_0003D5D0_gen(void);
+void sub_0003D5D0(void)
+{
+    uint32_t x = g_esp + 4;
+
+    if (jsrf_ui_sites())
+        jsrf_ui_string();
+    if (g_jsrf_place == JSRF_2D_LEFT)
+        jsrf_set_memf(x, jsrf_memf(x) + JSRF_FAR);
+    else if (g_jsrf_place == JSRF_2D_RIGHT)
+        jsrf_set_memf(x, jsrf_memf(x) + 2.0f * JSRF_FAR);
+    sub_0003D5D0_gen();
+}
+
+/* sub_0003C310(phase): draws the queued text. */
+extern void sub_0003C310_gen(void);
+void sub_0003C310(void)
+{
+    if (!jsrf_hud_wide()) {
+        sub_0003C310_gen();
+        return;
+    }
+    g_jsrf_text = 1;
+    g_jsrf_place = JSRF_2D_STRETCH;
+    host_SetTwoDPlacement(JSRF_2D_STRETCH, 0);
+    sub_0003C310_gen();
+    g_jsrf_text = 0;
+    g_jsrf_place = JSRF_2D_AUTO;
+    host_SetTwoDPlacement(JSRF_2D_AUTO, 0);
+}
+
+/* sub_0015A880(batch, corners, kind): adds a quad to a batch; four corners of
+ * 24 bytes, x first. The text's are made for each letter, so they can be
+ * changed in place. */
+extern void sub_0015A880_gen(void);
+void sub_0015A880(void)
+{
+    uint32_t corner = *jsrf_mem(g_esp + 8);
+
+    if (g_jsrf_text) {
+        float squeeze = 1.0f / jsrf_wider(), from = 0.0f, spare = 640.0f * (1.0f - squeeze);
+        float x = jsrf_memf(corner), to = spare * 0.5f;
+        int i;
+
+        if (x > 1.5f * JSRF_FAR) {
+            from = 2.0f * JSRF_FAR;
+            to = spare;
+        } else if (x > 0.5f * JSRF_FAR) {
+            from = JSRF_FAR;
+            to = 0.0f;
+        }
+        for (i = 0; i < 4; i++, corner += 24u)
+            jsrf_set_memf(corner, to + (jsrf_memf(corner) - from) * squeeze);
+    }
+    sub_0015A880_gen();
+}
+
+/* ── Which code draws which piece of 2D ────────────────────── */
+
+/* The engine's own drawing calls, all (device, vertices or first, count).
+ * Reason for the overrides: RECOMP_JSRF_UI_SITES=1 tags each draw with the game
+ * code that asked for it and prints that code's callers the first time, which is
+ * how the HUD's pieces were found. The renderer's RECOMP_D3D8_2D_TAGS=1 then
+ * gives each tag's extent, and d3d8_replay --each-tag draws each tag of a frame
+ * capture alone. The device is called through a table of functions, so the
+ * callers are read off the guest stack: a word there that points just past a
+ * call instruction is a return address. Without the switch these do nothing. */
+static int jsrf_ui_sites(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *v = getenv("RECOMP_JSRF_UI_SITES");
+        on = v && *v == '1';
+    }
+    return on;
+}
+
+/* Each place strings are queued from, the first time: where, and what. */
+static void jsrf_ui_string(void)
+{
+    static uint32_t said[128];
+    static int count;
+    uint32_t from = *jsrf_mem(g_esp), text = *jsrf_mem(g_esp + 28);
+    int i;
+
+    for (i = 0; i < count; i++)
+        if (said[i] == from)
+            return;
+    if (count < 128)
+        said[count++] = from;
+    fprintf(stderr, "[JSRF-UI] string from %08X at %.1f, %.1f: %.60s\n", from,
+            (double)jsrf_memf(g_esp + 4), (double)jsrf_memf(g_esp + 8),
+            text >= 0x10000u && text < 0x04000000u ? (const char *)jsrf_mem(text) : "");
+}
+
+static int jsrf_is_return(uint32_t va)
+{
+    const uint8_t *c;
+
+    if (va < 0x00011010u || va >= 0x0018C000u)       /* the game's .text */
+        return 0;
+    c = (const uint8_t *)jsrf_mem(va - 6u);
+    return c[1] == 0xE8 || (c[4] == 0xFF && (c[5] & 0xF8) == 0xD0) ||
+           (c[3] == 0xFF && (c[4] & 0xF8) == 0x50) || (c[0] == 0xFF && (c[1] & 0xF8) == 0x90) ||
+           (c[4] == 0xFF && (c[5] & 0xF8) == 0x10);
+}
+
+static void jsrf_ui_tag(void)
+{
+    static uint32_t said[512];
+    static int count;
+    uint32_t chain[14], site = 0;
+    int n = 0, i;
+
+    for (i = 0; i < 320 && n < 14; i++) {
+        uint32_t va = *jsrf_mem(g_esp + (uint32_t)i * 4u);
+        if (!jsrf_is_return(va))
+            continue;
+        chain[n++] = va;
+        if (!site && (va < 0x0014C000u || va >= 0x0015D000u))    /* past the engine */
+            site = va;
+    }
+    host_SetTwoDPlacement(g_jsrf_place, site);
+    for (i = 0; i < count && said[i] != site; i++)
+        ;
+    if (i < count || count == 512)
+        return;
+    said[count++] = site;
+    fprintf(stderr, "[JSRF-UI] site %08X format %X:", site, *jsrf_mem(0x00264C1Cu));
+    for (i = 0; i < n; i++)
+        fprintf(stderr, " %08X", chain[i]);
+    fprintf(stderr, "\n");
+}
+
+extern void sub_0014D200_gen(void);
+extern void sub_0014D230_gen(void);
+extern void sub_0014D2B0_gen(void);
+extern void sub_0014D2E0_gen(void);
+extern void sub_0014D310_gen(void);
+extern void sub_00155B80_gen(void);
+extern void sub_00155BC0_gen(void);
+extern void sub_00155C00_gen(void);
+extern void sub_0014D270_gen(void);
+extern void sub_00155C30_gen(void);
+extern void sub_00155C70_gen(void);
+extern void sub_00155CB0_gen(void);
+extern void sub_00155CE0_gen(void);
+extern void sub_00155D20_gen(void);
+extern void sub_00155D60_gen(void);
+extern void sub_00155DA0_gen(void);
+extern void sub_00155DD0_gen(void);
+extern void sub_00155E00_gen(void);
+extern void sub_00155EF0_gen(void);
+extern void sub_00155F40_gen(void);
+extern void sub_00155F90_gen(void);
+extern void sub_00155FE0_gen(void);
+void sub_0014D200(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_0014D200_gen(); }
+void sub_0014D230(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_0014D230_gen(); }
+void sub_0014D2B0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_0014D2B0_gen(); }
+void sub_0014D2E0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_0014D2E0_gen(); }
+void sub_0014D310(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_0014D310_gen(); }
+void sub_00155B80(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155B80_gen(); }
+void sub_00155BC0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155BC0_gen(); }
+void sub_00155C00(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155C00_gen(); }
+void sub_0014D270(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_0014D270_gen(); }
+void sub_00155C30(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155C30_gen(); }
+void sub_00155C70(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155C70_gen(); }
+void sub_00155CB0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155CB0_gen(); }
+void sub_00155CE0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155CE0_gen(); }
+void sub_00155D20(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155D20_gen(); }
+void sub_00155D60(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155D60_gen(); }
+void sub_00155DA0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155DA0_gen(); }
+void sub_00155DD0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155DD0_gen(); }
+void sub_00155E00(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155E00_gen(); }
+void sub_00155EF0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155EF0_gen(); }
+void sub_00155F40(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155F40_gen(); }
+void sub_00155F90(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155F90_gen(); }
+void sub_00155FE0(void) { if (jsrf_ui_sites()) jsrf_ui_tag(); sub_00155FE0_gen(); }
 
 /*
  * Return a function pointer to override the given Xbox VA, or NULL
