@@ -1,4 +1,4 @@
-"""Run the built game unattended: muted, behind other windows, scripted input,
+"""Run the built game unattended: muted, minimized, scripted input,
 against a mirror of the game folder so nothing it saves lands in the player's copy.
 
     py -3 scripts/run_test.py --seconds 120 --tag boot --dump 300
@@ -18,10 +18,12 @@ printed is always "RUN_DONE ..."; wait for it before reading run.log.
 """
 
 import argparse
+import ctypes
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -77,6 +79,36 @@ def already_running(exe):
     out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe.name}"],
                          capture_output=True, text=True).stdout
     return exe.name.lower() in out.lower()
+
+
+def keep_minimized(pid, stop):
+    """Minimize each window the game opens, once, without giving it the focus.
+    The game draws and dumps the same picture minimized. Once only, so somebody
+    who restores the window to look at it is not fought over it."""
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [proc, wintypes.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    done = {}
+
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and hwnd not in done and user32.IsWindowVisible(hwnd):
+            if user32.IsIconic(hwnd):
+                done[hwnd] = True
+                print("window minimized", flush=True)
+            else:
+                user32.ShowWindowAsync(hwnd, 7)      # SW_SHOWMINNOACTIVE
+        return True
+
+    callback = proc(each)
+    while not stop.wait(0.25 if done else 0.02):
+        user32.EnumWindows(callback, 0)
 
 
 def main():
@@ -138,6 +170,8 @@ def main():
     with open(log, "wb") as f:
         p = subprocess.Popen([str(exe)], cwd=str(exe.parent), env=env,
                              stdout=f, stderr=subprocess.STDOUT)
+        stop = threading.Event()
+        threading.Thread(target=keep_minimized, args=(p.pid, stop), daemon=True).start()
         try:
             code = p.wait(timeout=args.seconds)
             how = "exited"
@@ -145,6 +179,7 @@ def main():
             p.kill()
             code = p.wait()
             how = "killed at the time limit"
+        stop.set()
     print(f"RUN_DONE {how} code={code} after {time.time() - start:.0f}s log={log}")
     return 0
 
