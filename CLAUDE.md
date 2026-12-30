@@ -37,7 +37,7 @@ disasm` after a seed change (later stages do not see new seeds). Never commit
 
 ## Running it unattended
 
-`py -3 scripts/run_test.py` runs it muted, behind other windows, on a mirror of
+`py -3 scripts/run_test.py` runs it muted, minimized, on a mirror of
 `game/` so it cannot touch real saves. Output is in `.pipeline/runs/<tag>/`.
 
 - `RECOMP_JSRF_MISSION=0220` makes New Game start mission `mssn0220`. A number
@@ -68,9 +68,23 @@ disasm` after a seed change (later stages do not see new seeds). Never commit
 - To find the code behind another piece of 2D: `RECOMP_JSRF_UI_SITES=1` with
   `RECOMP_D3D8_2D_TAGS=1`, and `d3d8_replay --each-tag` on a frame capture. All
   text is drawn in one go, so a string is placed where it is queued.
-- The column under the life bar (`sub_00102DB0`, `sub_00103AE0`, `sub_001040B0`)
-  and the counter `sub_00104AB0` were placed from their coordinates in the game's
-  data; no mission tried has shown them yet.
+- `sub_00108870` shows and hides the HUD's panels by a bit mask.
+  `RECOMP_JSRF_HUD_SHOW=<hex bits>` adds panels to it, to see one that few missions
+  use (what it says may be nonsense). Those worth forcing:
+
+  | Bit | Draws | What | Placed |
+  | --- | --- | --- | --- |
+  | `00800000` | `sub_00102DB0` | race column under the life bar | right |
+  | `00010000` | `sub_00103AE0` | race column under the life bar | right |
+  | `00014000` | `sub_001040B0` | "n / total", made by an event | right |
+  | `00104000` | `sub_00104AB0` | "GET No. 013", made by an event | centre |
+  | `40000000` | `sub_0010A750` | START bubble beside the player | with the player |
+
+  `00000200`, `01003000` (`sub_00105070`, `sub_00100D80`, both models near the
+  middle) and `08000000` (`sub_00109B70`) drew no 2D when forced; nor has
+  `sub_0010E750` been seen. None of them is moved.
+- A VS stage (`mssn2xxx`) started from New Game has no players and draws only its
+  timer on black, at 4:3 as well. The challenges (`mssn3xxx`) work that way.
 - Frame dumps (`--dump`) cost about a frame each on this PC. Measure the frame
   rate without them.
 - The game runs at 60. Above that is frame interpolation

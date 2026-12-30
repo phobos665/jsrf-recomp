@@ -375,7 +375,7 @@ void sub_00151840(void)
  *   sub_0010DC60  the number of spray cans     right
  *   sub_000FFFD0  a trick's score              left (it slides in from there)
  *   sub_001045D0  a trick's name               left
- *   sub_00101F20, sub_00104AB0  counters under it, such as "0004 TRICKS"   left
+ *   sub_00101F20                counter under it, such as "0004 TRICKS"    left
  *   sub_00102DB0, sub_00103AE0, sub_001040B0  the column under the life bar,
  *                 in line with its right end   right
  *
@@ -442,7 +442,6 @@ extern void sub_0010DC60_gen(void);
 extern void sub_000FFFD0_gen(void);
 extern void sub_001045D0_gen(void);
 extern void sub_00101F20_gen(void);
-extern void sub_00104AB0_gen(void);
 extern void sub_00102DB0_gen(void);
 extern void sub_00103AE0_gen(void);
 extern void sub_001040B0_gen(void);
@@ -467,10 +466,67 @@ void sub_0010DC60(void)
 void sub_000FFFD0(void) { jsrf_panel(JSRF_2D_LEFT, sub_000FFFD0_gen); }
 void sub_001045D0(void) { jsrf_panel(JSRF_2D_LEFT, sub_001045D0_gen); }
 void sub_00101F20(void) { jsrf_panel(JSRF_2D_LEFT, sub_00101F20_gen); }
-void sub_00104AB0(void) { jsrf_panel(JSRF_2D_LEFT, sub_00104AB0_gen); }
 void sub_00102DB0(void) { jsrf_panel(JSRF_2D_RIGHT, sub_00102DB0_gen); }
 void sub_00103AE0(void) { jsrf_panel(JSRF_2D_RIGHT, sub_00103AE0_gen); }
 void sub_001040B0(void) { jsrf_panel(JSRF_2D_RIGHT, sub_001040B0_gen); }
+
+/* sub_00108870(this in ecx, panels, show): shows or hides the HUD panels whose
+ * bits are set; this+0x16AC holds the bits the mission allows. Reason for the
+ * override: RECOMP_JSRF_HUD_SHOW=<hex bits> adds panels to every show, so one that
+ * only some missions use can be seen in any of them. For checking where panels
+ * are put: what they show then may be nonsense. Without it this does nothing.
+ * 0x00800000 sub_00102DB0, 0x00010000 sub_00103AE0 and sub_001040B0,
+ * 0x00100000 sub_00104AB0; the full table is in CLAUDE.md. */
+static uint32_t g_jsrf_show_hud, g_jsrf_show;       /* the HUD, and the bits added */
+extern void sub_00108870_gen(void);
+void sub_00108870(void)
+{
+    static uint32_t extra;
+    static int read;
+
+    if (!read) {
+        const char *v = getenv("RECOMP_JSRF_HUD_SHOW");
+        extra = v ? (uint32_t)strtoul(v, NULL, 16) : 0;
+        read = 1;
+    }
+    if (extra && *jsrf_mem(g_esp + 8)) {
+        *jsrf_mem(g_esp + 4) |= extra;
+        *jsrf_mem(g_ecx + 0x16ACu) |= extra;
+        g_jsrf_show_hud = g_ecx;
+        g_jsrf_show = extra;
+    }
+    sub_00108870_gen();
+}
+
+/* sub_00106E50(player, kind, ...): the game telling the HUD of a trick. Reason
+ * for the override: two panels are made by an event and not by a show, so with
+ * RECOMP_JSRF_HUD_SHOW each trick also makes them: the counter (kind 3 of
+ * sub_001077D0, its number at +0x16C8) and the time (kind 1 of sub_00108280).
+ * Without the switch this does nothing. */
+extern void sub_00106E50_gen(void);
+extern void sub_001077D0(void);
+extern void sub_00108280(void);
+static void jsrf_hud_event(void (*call)(void), int args, uint32_t kind, uint32_t a, uint32_t b)
+{
+    uint32_t v[4] = { kind, a, b, 0u };
+    int i;
+
+    for (i = args - 1; i >= 0; i--)
+        *jsrf_mem(g_esp -= 4u) = v[i];
+    *jsrf_mem(g_esp -= 4u) = 0;                  /* the return address */
+    g_ecx = g_jsrf_show_hud;
+    call();                                      /* takes its arguments off */
+}
+void sub_00106E50(void)
+{
+    sub_00106E50_gen();
+    if (g_jsrf_show & 0x00100000u) {
+        *jsrf_mem(g_jsrf_show_hud + 0x16C8u) = 12u;
+        jsrf_hud_event(sub_001077D0, 1, 3u, 0, 0);
+    }
+    if (g_jsrf_show & 0x00010000u)
+        jsrf_hud_event(sub_00108280, 4, 1u, 65u, 30u);
+}
 
 /* sub_0003D5D0(x, y, size, colour, scale x, scale y, string): queues a string. */
 extern void sub_0003D5D0_gen(void);
