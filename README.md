@@ -69,7 +69,7 @@ launcher's Input tab.
 
 Works: start-up, the title screen, New Game, 18 missions tried with scripted
 input, the pause menu, map, notebook and Change Characters, and saving and
-loading. Widescreen, 2x and 3x frame interpolation, and 2x and 4x internal
+loading. Widescreen with the HUD at the edges of the picture, 2x and 3x frame interpolation, and 2x and 4x internal
 resolution.
 
 Not checked: a full playthrough, a VS match (it needs a second controller), boss
